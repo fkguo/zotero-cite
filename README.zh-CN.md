@@ -6,7 +6,7 @@
 
 ## 安装
 
-1. 下载 [zotero-cite-0.11.4.vsix](https://github.com/fkguo/zotero-cite/releases/download/v0.11.4/zotero-cite-0.11.4.vsix)；也可进入[发行版页面](https://github.com/fkguo/zotero-cite/releases/tag/v0.11.4)下载附件。不要选择源码压缩包。
+1. 从[最新发行版](https://github.com/fkguo/zotero-cite/releases/latest)的附件中下载 `.vsix` 文件。
 2. 在编辑器的扩展面板中打开右上角菜单，选择 **Install from VSIX…（从 VSIX 安装）**，然后选择下载的文件。
 3. 安装完成后，运行命令面板中的 **Developer: Reload Window（重新加载窗口）**。
 
@@ -115,11 +115,13 @@
 
 这一设置适用于导出 `.bib`、补充缺失条目和更新已有条目。两种来源均需 Better BibTeX 提供文献选择器；Markdown 脚注式文献仍使用 Better BibTeX。
 
-选择 `zotero-inspire` 后，INSPIRE 网络请求失败或超时时，新增引用和导出参考文献会自动通过 Better BibTeX 从本地 Zotero 文库导出同一条目，保留引用键。通知和 Zotero Cite 输出面板会列出使用本地数据的条目及原因。来源设置不会改变，下次请求仍优先使用 INSPIRE。断网时 Zotero 仍须运行，且两种插件均须启用。
+选择 `zotero-inspire` 后，可以同时选中 INSPIRE 已收录和未收录的文献。新增引用和导出参考文献时，扩展逐条优先从 INSPIRE 获取 BibTeX。如果 Zotero 条目没有关联 INSPIRE 记录号、INSPIRE 查不到该记录，或网络请求失败、超时，扩展会自动通过 Better BibTeX 从本地 Zotero 文库导出该条目，保留原引用键，无需切换来源。
 
-运行“更新 BibTeX 条目”时，无法从 INSPIRE 获取的旧条目会保留原有内容，避免断网期间被本地元数据替换；可获取的 INSPIRE 条目仍会更新。如需明确使用本地数据刷新已有 `.bib`，先将来源切换为 `better-bibtex`。
+通知和 Zotero Cite 输出面板会列出从本地导出的条目及原因。请保持 Zotero 运行，并启用上述两个插件。
 
-认证失败、匹配歧义、无效 BibTeX 等其他错误不会触发自动回退。如果仍有请求条目无法获取，本次新增引用或导出会取消并提示原因。INSPIRE 未收录的文献仍需手动选择 `better-bibtex`。
+运行“更新 BibTeX 条目”时，只更新能从 INSPIRE 获取的条目，其余条目保留原有内容。如需从本地 Zotero 文库更新已有条目，先将来源切换为 `better-bibtex`。
+
+如果认证失败、引用键无法唯一匹配 Zotero 条目或 BibTeX 无效，本次新增引用或导出会取消并提示原因。
 
 搭配 zotero-inspire 的安装、文献准备及设置示例见[英文使用指南](README.md#use-with-zotero-inspire-inspire-hep-bibtex)。
 

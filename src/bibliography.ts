@@ -93,10 +93,10 @@ async function getBetterBibtexBibliography(keys: string[]): Promise<string> {
 export async function getBibliography(keys: string[]): Promise<string> {
   if (getBibtexSource() === "zotero-inspire") {
     return getInspireBibliography(keys, {
-      allowNetworkFallback: true,
+      allowLocalFallback: true,
       onFallback: (fallbacks) => {
         const details = Array.from(fallbacks, ([key, failure]) => `${key} (${failure.code})`).join(", ");
-        const message = t("info.inspireNetworkFallback", { entries: details });
+        const message = t("info.inspireLocalFallback", { entries: details });
         getOutputChannel().appendLine(message);
         showInformationMessage(message);
       },
@@ -107,7 +107,7 @@ export async function getBibliography(keys: string[]): Promise<string> {
 
 export async function getBibtexEntries(keys: string[]): Promise<BibtexEntryFetchResult> {
   if (getBibtexSource() === "zotero-inspire") {
-    // Refreshing existing entries must not replace INSPIRE data during an outage.
+    // Refresh only entries for which INSPIRE supplied new metadata.
     return fetchInspireBibtexEntries(keys);
   }
 

@@ -28,5 +28,10 @@ export async function storeInspireReadToken(value: string): Promise<void> {
   if (!isValidInspireReadToken(value)) {
     throw new Error("Invalid Zotero Inspire read token");
   }
+  // On macOS the VS Code 1.61.2 native SecretStorage writer can abort the
+  // editor. The profile is read on every connection, so caching is optional.
+  if (process.platform === "darwin" && vscode.version === "1.61.2") {
+    return;
+  }
   await secretStorage.store(INSPIRE_READ_TOKEN_SECRET, value);
 }

@@ -1,6 +1,6 @@
 import axios from "axios";
 
-import { getZoteroInspireBibtexUrl } from "./config";
+import { getLatexBibStyle, getZoteroInspireBibtexUrl } from "./config";
 import { parseBibtex } from "./bibtexParser";
 import { getBibtexFromResolvedZoteroItem, sanitizeBibtexFields } from "./zotero";
 import { getInspireReadToken, isValidInspireReadToken } from "./inspireSecret";
@@ -13,10 +13,17 @@ const DEFAULT_MAX_KEYS = 20;
 const HTTP_TIMEOUT_MS = 30_000;
 const MAX_RESPONSE_BYTES = 1024 * 1024;
 const ENDPOINT_PATH = "/connector/zinspireBibtex";
-const NETWORK_FAILURE_CODES = new Set([
+const LOCAL_EXPORT_CODES = new Set([
   "INSPIRE_NETWORK_ERROR",
   "INSPIRE_TIMEOUT",
   "INSPIRE_NETWORK_UNAVAILABLE",
+  "INSPIRE_RECID_MISSING",
+  "INSPIRE_RECORD_NOT_FOUND",
+]);
+const RETRYABLE_TRANSLATOR_ERRORS = new Set([
+  "BETTER_BIBTEX_FALLBACK_ERROR",
+  "BETTER_BIBTEX_FALLBACK_UNAVAILABLE",
+  "BETTER_BIBTEX_FALLBACK_TIMEOUT",
 ]);
 
 type JsonObject = Record<string, unknown>;
@@ -34,7 +41,7 @@ export type InspireBibtexEntries = {
 };
 
 export type InspireBibtexOptions = {
-  allowNetworkFallback?: boolean;
+  allowLocalFallback?: boolean;
   onFallback?: (fallbacks: Map<string, BibtexFailure>) => void;
 };
 
@@ -173,18 +180,27 @@ async function connect(): Promise<InspireConnection> {
   throw new Error(t("error.inspireTokenRejected"));
 }
 
+/** The connector can export the matched Zotero item itself when INSPIRE has no record. */
+function connectorFallback(source: JsonObject, item: BibtexFailure["item"]): BibtexFailure | undefined {
+  const reason = source.fallback_reason;
+  const lookup = source.lookup;
+  if (source.provider !== "Better BibTeX" ||
+    (reason !== "INSPIRE_RECID_MISSING" && reason !== "INSPIRE_RECORD_NOT_FOUND") ||
+    !item || !isJsonObject(lookup) || lookup.type !== "better-bibtex-export" ||
+    lookup.local_field !== "zotero-item" || lookup.value !== item.itemKey) {
+    return undefined;
+  }
+  return {
+    code: reason,
+    message: t(reason === "INSPIRE_RECID_MISSING" ? "info.inspireIdMissing" : "info.inspireRecordNotFound"),
+    item,
+  };
+}
+
 async function validateSuccessfulResult(
   requestedKey: string,
   result: JsonObject
 ): Promise<string | BibtexFailure> {
-  const source = isJsonObject(result.source) ? result.source : {};
-  if (source.provider !== "INSPIRE-HEP") {
-    return {
-      code: "NON_INSPIRE_PROVIDER_REJECTED",
-      message: t("error.inspireFallbackRejected", { key: requestedKey }),
-    };
-  }
-
   const bibtex = isJsonObject(result.bibtex) ? result.bibtex : {};
   if (typeof bibtex.text !== "string" || bibtex.text.trim() === "") {
     return { code: "INVALID_RESPONSE", message: t("error.invalidInspireApiResponse") };
@@ -192,7 +208,8 @@ async function validateSuccessfulResult(
 
   const sanitized = await sanitizeBibtexFields(bibtex.text);
   const parsed = await parseBibtex(sanitized);
-  if (parsed.length !== 1 || String(parsed[0].citationKey) !== requestedKey) {
+  if (parsed.length !== 1 || parsed[0].citationKey !== requestedKey ||
+    (bibtex.entry_key !== undefined && bibtex.entry_key !== requestedKey)) {
     return { code: "ENTRY_KEY_MISMATCH", message: t("error.inspireEntryKeyMismatch", { key: requestedKey }) };
   }
 
@@ -201,7 +218,8 @@ async function validateSuccessfulResult(
 
 async function fetchChunk(
   connection: InspireConnection,
-  keys: string[]
+  keys: string[],
+  allowLocalFallback: boolean
 ): Promise<InspireBibtexEntries> {
   let response;
   try {
@@ -224,6 +242,7 @@ async function fetchChunk(
 
   const entries = new Map<string, string>();
   const failures = new Map<string, BibtexFailure>();
+  const fallbacks = new Map<string, BibtexFailure>();
   for (let index = 0; index < keys.length; index += 1) {
     const requestedKey = keys[index];
     const result = response.data.results[index];
@@ -231,12 +250,28 @@ async function fetchChunk(
       throw new Error(t("error.invalidInspireApiResponse"));
     }
 
+    const source = isJsonObject(result.source) ? result.source : {};
+    const item = resolvedItem(result.item);
+    const fallback = connectorFallback(source, item);
     if (result.status === "ok") {
+      if (source.provider !== "INSPIRE-HEP" && (!allowLocalFallback || !fallback)) {
+        failures.set(requestedKey, fallback ?? {
+          code: "NON_INSPIRE_PROVIDER_REJECTED",
+          message: t("error.inspireFallbackRejected", { key: requestedKey }),
+        });
+        continue;
+      }
       const validated = await validateSuccessfulResult(requestedKey, result);
-      if (typeof validated === "string") {
-        entries.set(requestedKey, validated);
-      } else {
+      if (typeof validated !== "string") {
         failures.set(requestedKey, validated);
+      } else if (fallback && getLatexBibStyle() !== "bibtex") {
+        // The connector always produces BibTeX. Use the configured local translator below.
+        failures.set(requestedKey, fallback);
+      } else {
+        entries.set(requestedKey, validated);
+        if (fallback) {
+          fallbacks.set(requestedKey, fallback);
+        }
       }
       continue;
     }
@@ -244,14 +279,16 @@ async function fetchChunk(
     if (result.status !== "error") {
       throw new Error(t("error.invalidInspireApiResponse"));
     }
-    failures.set(requestedKey, {
-      code: typeof result.code === "string" ? result.code : "UNKNOWN_ERROR",
-      message: typeof result.error === "string" ? result.error : t("error.invalidInspireApiResponse"),
-      item: resolvedItem(result.item),
-    });
+    const code = typeof result.code === "string" ? result.code : "UNKNOWN_ERROR";
+    const message = typeof result.error === "string" ? result.error : t("error.invalidInspireApiResponse");
+    if (allowLocalFallback && fallback && RETRYABLE_TRANSLATOR_ERRORS.has(code)) {
+      failures.set(requestedKey, { ...fallback, message: `${code}: ${message}` });
+    } else {
+      failures.set(requestedKey, { code, message, item });
+    }
   }
 
-  return { entries, failures, fallbacks: new Map() };
+  return { entries, failures, fallbacks };
 }
 
 function resolvedItem(value: unknown): BibtexFailure["item"] {
@@ -263,9 +300,9 @@ function resolvedItem(value: unknown): BibtexFailure["item"] {
   return { libraryId: value.library_id, itemKey: value.zotero_item_key };
 }
 
-async function applyNetworkFallback(result: InspireBibtexEntries): Promise<void> {
+async function applyLocalFallback(result: InspireBibtexEntries): Promise<void> {
   for (const [key, failure] of result.failures) {
-    if (!NETWORK_FAILURE_CODES.has(failure.code) || !failure.item) {
+    if (!LOCAL_EXPORT_CODES.has(failure.code) || !failure.item) {
       continue;
     }
     try {
@@ -300,17 +337,18 @@ export async function fetchInspireBibtexEntries(
   const combined: InspireBibtexEntries = { entries: new Map(), failures: new Map(), fallbacks: new Map() };
   // One network wave keeps upstream timeouts inside the local HTTP budget,
   // allowing Zotero to return each resolved item identity before we fall back.
-  const chunkSize = options.allowNetworkFallback
+  const chunkSize = options.allowLocalFallback
     ? Math.min(connection.maxKeys, connection.networkConcurrency)
     : connection.maxKeys;
   for (let offset = 0; offset < uniqueKeys.length; offset += chunkSize) {
     const chunk = uniqueKeys.slice(offset, offset + chunkSize);
-    const result = await fetchChunk(connection, chunk);
+    const result = await fetchChunk(connection, chunk, options.allowLocalFallback === true);
     result.entries.forEach((value, key) => combined.entries.set(key, value));
     result.failures.forEach((value, key) => combined.failures.set(key, value));
+    result.fallbacks.forEach((value, key) => combined.fallbacks.set(key, value));
   }
-  if (options.allowNetworkFallback) {
-    await applyNetworkFallback(combined);
+  if (options.allowLocalFallback) {
+    await applyLocalFallback(combined);
     if (combined.fallbacks.size > 0) {
       options.onFallback?.(combined.fallbacks);
     }

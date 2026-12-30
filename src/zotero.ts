@@ -1,6 +1,7 @@
 import axios from "axios";
 
 import { parseBibtex, ParsedBibEntry, serializeBibtex } from "./bibtexParser";
+import { CITE_KEY_SOURCE } from "./citationParser";
 import { uniqueCiteKeys } from "./citeKeys";
 import {
   getBibliographyStyle,
@@ -167,12 +168,13 @@ export async function pickCiteKeys(): Promise<string[]> {
   }
 
   const citeKeys: string[] = [];
-  const pattern = /@([\w-:\d]+)/g;
+  // Better BibTeX wraps some Pandoc keys (e.g. adjacent punctuation) in braces.
+  const pattern = new RegExp(`@(?:\\{(${CITE_KEY_SOURCE})\\}|(${CITE_KEY_SOURCE})(?=[\\s,;\\]]|$))`, "g");
   const dataText = String(response.data ?? "");
 
   let match: RegExpExecArray | null;
   while ((match = pattern.exec(dataText)) !== null) {
-    citeKeys.push(match[1]);
+    citeKeys.push(match[1] || match[2]);
   }
 
   if (citeKeys.length === 0) {

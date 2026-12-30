@@ -40,6 +40,14 @@ function loadZotero(axiosMock) {
 }
 
 suite("Zotero requests", () => {
+  test("preserves punctuation in Better BibTeX keys selected alongside INSPIRE keys", async () => {
+    const axiosMock = async ({ params }) => ({
+      data: params.probe ? "ready" : "[@Book.2026; @Online:2026abc; @Data+v2/1; @{Author--2025}]",
+    });
+    const { pickCiteKeys } = loadZotero(axiosMock);
+    assert.deepStrictEqual(await pickCiteKeys(), ["Book.2026", "Online:2026abc", "Data+v2/1", "Author--2025"]);
+  });
+
   test("uses a short probe and a separate interactive selection timeout", async () => {
     const calls = [];
     const axiosMock = async (options) => {

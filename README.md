@@ -18,7 +18,7 @@ You need:
 
 To install this version of Zotero Cite:
 
-1. Download **[zotero-cite-0.11.4.vsix](https://github.com/fkguo/zotero-cite/releases/download/v0.11.4/zotero-cite-0.11.4.vsix)** from the release assets. Choose the `.vsix`, not a source-code archive.
+1. Download the `.vsix` file from the assets of the [latest release](https://github.com/fkguo/zotero-cite/releases/latest).
 2. In your editor, open **Extensions**, click the **…** menu, and select **Install from VSIX…**. Choose the downloaded file.
 3. Run **Developer: Reload Window** from the Command Palette.
 
@@ -48,7 +48,7 @@ Download zotero-inspire's `.xpi` file. In Zotero, open **Tools → Plugins**, us
 
 ### 2. Prepare your Zotero references
 
-For existing items, select them in Zotero and use **right-click → INSPIRE → With abstracts** or **Without abstracts** to retrieve their INSPIRE metadata. This also records the INSPIRE record ID needed to fetch BibTeX. An item should show **INSPIRE** in its **Archive** field and the numeric record ID in **Loc. in Archive** after a successful update. A DOI or arXiv identifier alone is not enough for this citation workflow until the item has been matched by zotero-inspire.
+To retrieve INSPIRE metadata for existing items, select them in Zotero and use **right-click → INSPIRE → With abstracts** or **Without abstracts**. After a successful match, **Archive** shows **INSPIRE** and **Loc. in Archive** contains the numeric record ID used to fetch INSPIRE BibTeX. You can also cite items without an INSPIRE record ID directly from Zotero.
 
 If you want INSPIRE-style citation keys, open zotero-inspire's settings and select **Use INSPIRE Citekey → INSPIRE citekey**, then update the items' metadata. This writes the key to **Citation Key** on Zotero 8 and later, or **Extra** on Zotero 7, for use by Better BibTeX.
 
@@ -82,17 +82,17 @@ The citation command must be supported by your LaTeX document's packages. Settin
 
 ### 4. Insert or refresh citations
 
-Run **Cite + Bibliography** in your `.tex` file and select papers as usual. Missing `.bib` entries are fetched from INSPIRE before the citation is inserted.
+Run **Cite + Bibliography** in your `.tex` file. You can select papers covered by INSPIRE and other references together. Zotero Cite adds missing entries to the `.bib` file before inserting the citation.
 
 To refresh entries already in your bibliography, open the `.bib` file and run **Zotero Cite: Update BibTeX Entries**. You can also run that command from a LaTeX document to update its detected bibliography.
 
 The source setting applies to **Export BibLaTeX**, **Cite and Create Bibliography for Pandoc/LaTeX**, and **Update BibTeX Entries**. It does not change the Markdown footnote workflow, which uses Better BibTeX and your citation style.
 
-**Working offline:** When an INSPIRE request fails because of a network error or timeout, new citations and bibliography exports automatically use Better BibTeX to export the same resolved Zotero item from your local library. Citation keys are preserved, and a notification and the **Zotero Cite** Output channel identify the references fetched locally. Your source setting stays unchanged: the next request tries INSPIRE again. Zotero must remain running with both plugins enabled.
+**New citations and exports.** Zotero Cite prefers INSPIRE for each reference. If the Zotero item has no INSPIRE record ID, INSPIRE cannot find the record, or the request fails because of a network error or timeout, Better BibTeX exports that item from your local Zotero library. The citation key and source setting stay unchanged. A notification and the **Zotero Cite** Output channel identify the items exported locally and give the reason. Keep Zotero running with both plugins enabled.
 
-**Updating an existing bibliography:** Unavailable INSPIRE entries retain their existing content rather than being replaced with local metadata during an outage. Available INSPIRE entries are still updated. To deliberately refresh existing entries from your Zotero library, select `better-bibtex` before running **Update BibTeX Entries**.
+**Updating an existing bibliography.** With `zotero-inspire` selected, **Update BibTeX Entries** updates only entries available from INSPIRE and preserves the others. To refresh existing entries from your Zotero library, select `better-bibtex` before running the command.
 
-Authentication failures, ambiguous matches, invalid BibTeX, and other errors do not trigger automatic fallback. If any requested reference remains unavailable, the new insertion or export is cancelled. For references outside INSPIRE, select `better-bibtex` explicitly.
+If authentication fails, a citation key cannot be matched to a unique Zotero item, or an entry contains invalid BibTeX, Zotero Cite cancels the insertion or export.
 
 ## LaTeX bibliography selection
 
@@ -200,7 +200,7 @@ An explicit `defaultBibName` supports `${workspaceFolder}`, `${fileBasename}`, `
 
 **The Zotero picker does not open.** Ensure Zotero is running and Better BibTeX is enabled and ready. If you previously changed `caywUrl` or `jsonRpcUrl`, restore the default addresses for a normal local setup. Confirm the selected papers in the picker to finish insertion.
 
-**INSPIRE BibTeX is unavailable.** Check that zotero-inspire is enabled and up to date, then restart Zotero. Update the item's INSPIRE metadata and check its Archive and record ID fields. Zotero must be able to reach INSPIRE-HEP. For papers not covered by INSPIRE, use the `better-bibtex` source.
+**A reference was exported from Zotero despite being on INSPIRE.** Update the item's INSPIRE metadata in Zotero and check its Archive and record ID fields. Once Zotero can reach INSPIRE-HEP and the item is linked, run **Update BibTeX Entries** to retrieve INSPIRE's version.
 
 **The wrong bibliography is selected.** Check for an explicit `defaultBibName` and verify paths in your LaTeX source. Reload the window to clear a remembered choice. If your project constructs paths through complex TeX macros, set the bibliography path explicitly.
 

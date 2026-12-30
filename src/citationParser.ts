@@ -3,7 +3,7 @@ export type CitationSpan = {
   end: number;
 };
 
-const CITE_KEY_SOURCE = "[\\w:./+-]+";
+export const CITE_KEY_SOURCE = "[\\w:./+-]+";
 const PANDOC_CROSSREF_PREFIXES = ["fig:", "tbl:", "eq:", "eqn:", "sec:", "lst:"];
 
 export function isPandocCrossRef(key: string): boolean {

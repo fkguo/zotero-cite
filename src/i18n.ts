@@ -99,8 +99,8 @@ const messages: Record<string, LocaleMessage> = {
     zhCN: "zotero-inspire 返回了无效的 BibTeX API 响应。",
   },
   "error.inspireFallbackRejected": {
-    en: "zotero-inspire returned non-INSPIRE BibTeX for {key}; the fallback was rejected because Zotero Inspire is the selected source.",
-    zhCN: "zotero-inspire 为 {key} 返回的 BibTeX 并非来自 INSPIRE；由于已选择 Zotero Inspire 来源，该回退结果已被拒绝。",
+    en: "Could not verify the source of the BibTeX returned for {key}.",
+    zhCN: "无法核实 {key} 对应的 BibTeX 来源。",
   },
   "error.inspireEntryKeyMismatch": {
     en: "zotero-inspire returned BibTeX whose entry key does not match {key}.",
@@ -110,9 +110,17 @@ const messages: Record<string, LocaleMessage> = {
     en: "The Zotero item resolved for {key} no longer has that citation key; automatic fallback was cancelled.",
     zhCN: "为 {key} 匹配的 Zotero 条目已不再使用该引用键；已取消自动回退。",
   },
-  "info.inspireNetworkFallback": {
-    en: "INSPIRE network requests failed. Fetched from local Zotero metadata using Better BibTeX: {entries}. INSPIRE remains the preferred source for the next request.",
-    zhCN: "INSPIRE 网络请求失败，已通过 Better BibTeX 从本地 Zotero 数据获取：{entries}。下次请求仍优先使用 INSPIRE。",
+  "info.inspireIdMissing": {
+    en: "The Zotero item has no INSPIRE record ID.",
+    zhCN: "Zotero 条目没有关联 INSPIRE 记录号。",
+  },
+  "info.inspireRecordNotFound": {
+    en: "INSPIRE could not find the linked record.",
+    zhCN: "INSPIRE 中找不到关联的记录。",
+  },
+  "info.inspireLocalFallback": {
+    en: "Better BibTeX exported {entries} from your local Zotero library. INSPIRE remains the preferred source.",
+    zhCN: "已通过 Better BibTeX 从本地 Zotero 文库导出 {entries}。下次仍优先使用 INSPIRE。",
   },
   "error.inspireBibtexFailed": {
     en: "Could not obtain INSPIRE BibTeX for all requested entries: {details}. No bibliography file was changed.",

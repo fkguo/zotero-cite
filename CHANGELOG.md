@@ -4,6 +4,12 @@ All notable changes to the "zotero-cite" extension will be documented in this fi
 
 Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how to structure this file.
 
+## [0.11.5] - 2026-12-30
+
+- Use local Better BibTeX for new citations and exports when a Zotero item has no INSPIRE record ID or INSPIRE cannot find the linked record. You can select these items alongside INSPIRE references without changing the source setting.
+- Preserve citation keys with periods, plus signs, slashes, or Pandoc braces in the Zotero picker.
+- Avoid a crash when VS Code 1.61.2 on macOS tries to cache the zotero-inspire read token.
+
 ## [0.11.4] - 2026-10-01
 
 - Automatically use local Better BibTeX metadata for new citations and bibliography exports when INSPIRE requests fail because of network errors or timeouts.

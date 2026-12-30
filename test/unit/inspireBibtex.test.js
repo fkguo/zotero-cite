@@ -3,8 +3,9 @@ const Module = require("module");
 
 const VALID_TOKEN = "A".repeat(43);
 
-function createVscode(configuration = {}) {
+function createVscode(configuration = {}, version = "1.100.0") {
   return {
+    version,
     env: { language: "en" },
     workspace: {
       getConfiguration() {
@@ -39,7 +40,7 @@ function loadInspireClient(axiosMock, options = {}) {
       return axiosMock;
     }
     if (request === "vscode") {
-      return createVscode(options.configuration);
+      return createVscode(options.configuration, options.version);
     }
     if (request === "./zoteroProfile") {
       return {
@@ -96,6 +97,25 @@ function successResult(key, provider = "INSPIRE-HEP") {
   };
 }
 
+function localResult(key, reason = "INSPIRE_RECID_MISSING") {
+  return {
+    citation_key: key,
+    status: "ok",
+    item: { library_id: 2, zotero_item_key: "ABCD1234" },
+    source: {
+      provider: "Better BibTeX",
+      fallback_reason: reason,
+      lookup: { type: "better-bibtex-export", value: "ABCD1234", local_field: "zotero-item" },
+    },
+    bibtex: {
+      entry_key: key,
+      original_entry_key: "Generated",
+      entry_key_rewritten: true,
+      text: `@book{${key}, title={Local book}, file={private.pdf}, annotation={private}}`,
+    },
+  };
+}
+
 function networkFailure(key, code = "INSPIRE_NETWORK_ERROR") {
   return {
     citation_key: key,
@@ -137,6 +157,99 @@ function fallbackAxios(results, options = {}) {
 }
 
 suite("zotero-inspire BibTeX client", () => {
+  for (const reason of ["INSPIRE_RECID_MISSING", "INSPIRE_RECORD_NOT_FOUND"]) {
+    test(`accepts the connector's Better BibTeX export for ${reason} alongside INSPIRE entries`, async () => {
+      const key = "Book.2026";
+      const online = "Online:2026abc";
+      const axiosMock = fallbackAxios([localResult(key, reason), successResult(online)]);
+      const notifications = [];
+      const logs = [];
+      const { bibliography } = loadInspireClient(axiosMock, {
+        token: VALID_TOKEN, configuration: { bibtexSource: "zotero-inspire" }, notifications, logs,
+      });
+      const bibtex = await bibliography.getBibliography([key, online, key]);
+      assert.match(bibtex, /@book\{Book\.2026,[\s\S]*Local book[\s\S]*@article\{Online:2026abc,/);
+      assert.strictEqual((bibtex.match(/@book/g) || []).length, 1);
+      assert.doesNotMatch(bibtex, /private|Generated/);
+      assert.deepStrictEqual(axiosMock.calls.map(call => call.op), ["ping", "fetch"]);
+      assert.strictEqual(notifications.length, 1);
+      assert.ok(notifications[0].includes(key) && notifications[0].includes(reason));
+      assert.doesNotMatch(notifications[0], /network|Online:2026abc/i);
+      assert.deepStrictEqual(logs, notifications);
+
+      const refresh = await bibliography.getBibtexEntries([key, online]);
+      assert.strictEqual(refresh.entries.has(key), false);
+      assert.strictEqual(refresh.entries.has(online), true);
+      assert.strictEqual(refresh.failures.get(key).code, reason);
+      assert.strictEqual(notifications.length, 1);
+    });
+  }
+
+  test("rejects unverified local results and never substitutes a different key", async () => {
+    const key = "Selected2026";
+    const local = localResult(key);
+    for (const result of [
+      localResult(key, "UNKNOWN"),
+      { ...local, item: undefined },
+      { ...local, item: { library_id: 1, zotero_item_key: "DIFFERNT" } },
+      { ...local, source: { ...local.source, provider: "Unknown" } },
+      { ...local, bibtex: { ...local.bibtex, text: "@book{Wrong, title={Local}}" } },
+      { ...local, bibtex: { ...local.bibtex, text: local.bibtex.text.repeat(2) } },
+    ]) {
+      const axiosMock = fallbackAxios([result]);
+      const notifications = [];
+      const { bibliography } = loadInspireClient(axiosMock, {
+        token: VALID_TOKEN, configuration: { bibtexSource: "zotero-inspire" }, notifications,
+      });
+      await assert.rejects(bibliography.getBibliography([key]), /NON_INSPIRE_PROVIDER_REJECTED|ENTRY_KEY_MISMATCH/);
+      assert.strictEqual(axiosMock.calls.filter(call => call.method).length, 0);
+      assert.deepStrictEqual(notifications, []);
+    }
+  });
+
+  test("uses a verified direct export if the connector cannot run its local translator", async () => {
+    const key = "Book2026";
+    const { item, source } = localResult(key);
+    const failure = {
+      citation_key: key, status: "error", code: "BETTER_BIBTEX_FALLBACK_ERROR",
+      error: "Better BibTeX export failed", item, source,
+    };
+    const axiosMock = fallbackAxios([failure]);
+    const { bibliography } = loadInspireClient(axiosMock, {
+      token: VALID_TOKEN, configuration: { bibtexSource: "zotero-inspire" },
+    });
+    assert.match(await bibliography.getBibliography([key]), /title = \{Local\}/);
+    assert.deepStrictEqual(axiosMock.calls.filter(call => call.method).map(call => call.params),
+      [[["2:ABCD1234"]], [[key], "bibtex", 2]]);
+  });
+
+  test("uses the configured BibLaTeX translator for a missing INSPIRE record", async () => {
+    const key = "Book2026";
+    const axiosMock = fallbackAxios([localResult(key)], {
+      bibtex: `@book{${key}, title={Local BibLaTeX}, date={2026}}`,
+    });
+    const { bibliography } = loadInspireClient(axiosMock, {
+      token: VALID_TOKEN, configuration: { bibtexSource: "zotero-inspire", latexBibStyle: "biblatex" },
+    });
+    assert.match(await bibliography.getBibliography([key]), /Local BibLaTeX/);
+    assert.deepStrictEqual(axiosMock.calls.find(call => call.method === "item.export").params,
+      [[key], "biblatex", 2]);
+  });
+
+  test("does not retry rejected or oversized local exports even with a known fallback reason", async () => {
+    const key = "Book2026";
+    const { item, source } = localResult(key);
+    for (const code of ["BETTER_BIBTEX_FALLBACK_INVALID", "BETTER_BIBTEX_FALLBACK_TOO_LARGE",
+      "RESPONSE_LIMIT_EXCEEDED", "CITATION_KEY_AMBIGUOUS"]) {
+      const axiosMock = fallbackAxios([{ citation_key: key, status: "error", code, item, source }]);
+      const { bibliography } = loadInspireClient(axiosMock, {
+        token: VALID_TOKEN, configuration: { bibtexSource: "zotero-inspire" },
+      });
+      await assert.rejects(bibliography.getBibliography([key]), new RegExp(code));
+      assert.strictEqual(axiosMock.calls.filter(call => call.method).length, 0);
+    }
+  });
+
   for (const code of ["INSPIRE_NETWORK_ERROR", "INSPIRE_TIMEOUT", "INSPIRE_NETWORK_UNAVAILABLE"]) {
     test(`falls back for ${code} using the resolved item's library and citation key`, async () => {
       const key = "Offline:2026abc";
@@ -195,7 +308,7 @@ suite("zotero-inspire BibTeX client", () => {
       },
     };
     const { getInspireBibliography } = loadInspireClient(axiosMock, { token: VALID_TOKEN });
-    await getInspireBibliography(["A:2026a", "B:2026b", "C:2026c"], { allowNetworkFallback: true });
+    await getInspireBibliography(["A:2026a", "B:2026b", "C:2026c"], { allowLocalFallback: true });
     assert.deepStrictEqual(sizes, [2, 1]);
   });
 
@@ -204,7 +317,7 @@ suite("zotero-inspire BibTeX client", () => {
     const missing = "Missing:2026abc";
     const axiosMock = fallbackAxios([networkFailure(offline), networkFailure(missing, "CITATION_KEY_NOT_FOUND")]);
     const { getInspireBibliography } = loadInspireClient(axiosMock, { token: VALID_TOKEN });
-    await assert.rejects(getInspireBibliography([offline, missing], { allowNetworkFallback: true }),
+    await assert.rejects(getInspireBibliography([offline, missing], { allowLocalFallback: true }),
       /Missing:2026abc: CITATION_KEY_NOT_FOUND/);
     assert.strictEqual(axiosMock.calls.filter((call) => call.method === "item.export").length, 1);
   });
@@ -250,7 +363,7 @@ suite("zotero-inspire BibTeX client", () => {
     const key = "Offline:2026abc";
     const axiosMock = fallbackAxios([networkFailure(key)], { resolvedKey: "Changed:2026abc" });
     const { fetchInspireBibtexEntries } = loadInspireClient(axiosMock, { token: VALID_TOKEN });
-    const fetched = await fetchInspireBibtexEntries([key], { allowNetworkFallback: true });
+    const fetched = await fetchInspireBibtexEntries([key], { allowLocalFallback: true });
     assert.strictEqual(fetched.entries.size, 0);
     assert.match(fetched.failures.get(key).message, /no longer has that citation key/);
     assert.strictEqual(axiosMock.calls.filter((call) => call.method === "item.export").length, 0);
@@ -263,7 +376,7 @@ suite("zotero-inspire BibTeX client", () => {
       const key = "Offline:2026abc";
       const axiosMock = fallbackAxios([networkFailure(key)], { bibtex });
       const { getInspireBibliography } = loadInspireClient(axiosMock, { token: VALID_TOKEN });
-      await assert.rejects(getInspireBibliography([key], { allowNetworkFallback: true }),
+      await assert.rejects(getInspireBibliography([key], { allowLocalFallback: true }),
         /BETTER_BIBTEX_FALLBACK_FAILED/);
     });
   }
@@ -272,7 +385,7 @@ suite("zotero-inspire BibTeX client", () => {
     const key = "Offline:2026abc";
     const axiosMock = fallbackAxios([networkFailure(key)], { exportError: new Error("duplicates found") });
     const { fetchInspireBibtexEntries } = loadInspireClient(axiosMock, { token: VALID_TOKEN });
-    const fetched = await fetchInspireBibtexEntries([key], { allowNetworkFallback: true });
+    const fetched = await fetchInspireBibtexEntries([key], { allowLocalFallback: true });
     assert.strictEqual(fetched.entries.size, 0);
     assert.strictEqual(fetched.fallbacks.size, 0);
     assert.match(fetched.failures.get(key).message, /INSPIRE_NETWORK_ERROR.*duplicates found/);
@@ -352,7 +465,19 @@ suite("zotero-inspire BibTeX client", () => {
     assert.deepStrictEqual(storedTokens, [VALID_TOKEN]);
   });
 
-  test("rejects a Better BibTeX fallback when zotero-inspire is selected", async () => {
+  test("authenticates without writing the optional cache on macOS VS Code 1.61.2", async () => {
+    const storedTokens = [];
+    const key = "Book2026";
+    const axiosMock = fallbackAxios([localResult(key)]);
+    const { bibliography } = loadInspireClient(axiosMock, {
+      version: "1.61.2", discoveredTokens: [VALID_TOKEN], storedTokens,
+      configuration: { bibtexSource: "zotero-inspire" },
+    });
+    assert.match(await bibliography.getBibliography([key]), /Local book/);
+    assert.deepStrictEqual(storedTokens, process.platform === "darwin" ? [] : [VALID_TOKEN]);
+  });
+
+  test("rejects a Better BibTeX result with no fallback reason or item identity", async () => {
     const axiosMock = { isAxiosError: () => false };
     axiosMock.post = async (_url, body) => {
       if (body.op === "ping") {
@@ -374,7 +499,7 @@ suite("zotero-inspire BibTeX client", () => {
     assert.strictEqual(fetched.entries.size, 0);
     assert.strictEqual(fetched.failures.get("Local:2026abc").code, "NON_INSPIRE_PROVIDER_REJECTED");
     await assert.rejects(
-      getInspireBibliography(["Local:2026abc"], { allowNetworkFallback: true }),
+      getInspireBibliography(["Local:2026abc"], { allowLocalFallback: true }),
       /NON_INSPIRE_PROVIDER_REJECTED/
     );
   });
